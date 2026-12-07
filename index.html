@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:,">
+<title>全国の受入れ企業（共有版）</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f6f3;--fg:#1d1d1b;--mut:#5f5f5a;--line:#d6d6d0;--acc:#2b44d6;--card:#fff;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#17181a;--fg:#ececea;--mut:#a5a6a2;--line:#3a3b3e;--acc:#8fa2ff;--card:#202124;--bad:#ff8a80}}
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--fg);font:16px/1.7 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP","Yu Gothic UI",sans-serif;display:grid;place-items:center;padding:20px}
+main{width:min(420px,100%);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:28px 26px}
+h1{font-size:21px;margin:0 0 6px;line-height:1.4}p{margin:0 0 18px;color:var(--mut);font-size:15px}
+label.f{display:block;font-size:14px;font-weight:600;margin-bottom:6px}
+input[type=password]{width:100%;font:inherit;padding:11px 12px;border:1px solid var(--line);border-radius:9px;background:transparent;color:inherit}
+input[type=password]:focus-visible,button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.ck{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--mut);margin:12px 0 18px}
+button{width:100%;font:inherit;font-weight:700;padding:11px;border:0;border-radius:9px;background:var(--acc);color:#fff;cursor:pointer}
+button:disabled{opacity:.6;cursor:progress}
+#msg{min-height:1.6em;margin:14px 0 0;font-size:14px}#msg.bad{color:var(--bad)}
+iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:var(--bg)}
+</style>
+</head>
+<body>
+<main id="gate">
+  <h1>全国の受入れ企業（共有版）</h1>
+  <p>この資料はパスワードで保護されています。共有されたパスワードを入力してください。</p>
+  <form id="f">
+    <label class="f" for="pw">パスワード</label>
+    <input id="pw" type="password" autocomplete="current-password" required>
+    <label class="ck"><input id="rem" type="checkbox"> このブラウザで記憶する</label>
+    <button id="go" type="submit">開く</button>
+    <p id="msg" role="status" aria-live="polite"></p>
+  </form>
+</main>
+<script>
+(()=>{
+const $=s=>document.querySelector(s),msg=(t,bad)=>{$("#msg").textContent=t;$("#msg").className=bad?"bad":""};
+const b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+let K=null,info=null;
+async function keyFor(pw){
+  const base=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveBits"]);
+  const bits=new Uint8Array(await crypto.subtle.deriveBits({name:"PBKDF2",salt:b64(info.salt),iterations:info.iter,hash:"SHA-256"},base,512));
+  return crypto.subtle.importKey("raw",bits.slice(0,32),"AES-GCM",false,["decrypt"]);
+}
+async function open(name){
+  const r=await fetch("d/"+name+"?v="+encodeURIComponent(info.built+"-"+info.bytes),{cache:"no-cache"});
+  if(!r.ok)throw new Error("HTTP "+r.status);
+  const b=new Uint8Array(await r.arrayBuffer());
+  const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:b.slice(0,12)},K,b.slice(12));
+  return new Response(new Blob([pt]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+}
+async function start(pw,remember){
+  $("#go").disabled=true;msg("確認しています…");
+  try{
+    if(!window.crypto||!crypto.subtle||typeof DecompressionStream!=="function")throw Object.assign(new Error("old"),{old:1});
+    info=info||await (await fetch("key.json",{cache:"no-cache"})).json();
+    K=await keyFor(pw);
+    let meta;
+    try{meta=JSON.parse(await open("meta.bin"))}catch(e){if(e&&e.name==="OperationError")throw Object.assign(new Error("pw"),{pw:1});throw e}
+    if(remember)try{localStorage.setItem("gp-share-pw",pw)}catch(e){}
+    let done=0;const n=info.parts;msg("データを読み込んでいます… 0/"+n);
+    const pool=(await Promise.all(Array.from({length:n},(_,i)=>open("p"+i+".bin").then(t=>{done++;msg("データを読み込んでいます… "+done+"/"+n);return JSON.parse(t)})))).flat();
+    const app=await open("app.bin");
+    window.__SNAP={meta,pool,builtAt:info.built};
+    document.title="全国の受入れ企業（共有版）";
+    const f=document.createElement("iframe");f.title="全国の受入れ企業";f.srcdoc=app;
+    document.body.replaceChildren(f);
+  }catch(e){
+    $("#go").disabled=false;
+    if(e&&e.pw){try{localStorage.removeItem("gp-share-pw")}catch(_){}msg("パスワードが違います。",1);$("#pw").select()}
+    else if(e&&e.old)msg("このブラウザでは開けません。最新のChrome・Safari・Edgeでお試しください。",1);
+    else msg("読み込みに失敗しました。通信状況を確認して、もう一度お試しください。",1);
+  }
+}
+$("#f").addEventListener("submit",e=>{e.preventDefault();start($("#pw").value,$("#rem").checked)});
+let saved=null;try{saved=localStorage.getItem("gp-share-pw")}catch(e){}
+if(saved){$("#pw").value=saved;$("#rem").checked=true;start(saved,true)}else $("#pw").focus();
+})();
+</script>
+</body>
+</html>
